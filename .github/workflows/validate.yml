@@ -1,0 +1,76 @@
+name: Validate queue platform
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Verification depth (manual to protect the private runner budget)
+        type: choice
+        options: [static, core, extended]
+        default: core
+
+permissions:
+  contents: read
+
+concurrency:
+  group: queue-platform-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    env:
+      SUITE: ${{ inputs.suite }}
+      LAB_CLUSTER: queue-lab-${{ github.run_id }}-${{ github.run_attempt }}
+      LAB_IMAGE_TAG: run-${{ github.run_id }}-${{ github.run_attempt }}
+      EVIDENCE: ${{ github.workspace }}/evidence
+    steps:
+      - name: Check out authorized revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare pinned tooling
+        run: |
+          echo "KUBECONFIG=$RUNNER_TEMP/queue-platform.kubeconfig" >> "$GITHUB_ENV"
+          echo "FLUX_BIN=$RUNNER_TEMP/queue-bin/flux" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/queue-bin" >> "$GITHUB_PATH"
+          bash install-tools.sh "$RUNNER_TEMP/queue-bin" "$SUITE"
+      - name: Test application and validate both Kustomize builds
+        run: bash checks.sh
+      - name: Build, create the temporary cluster and deploy
+        id: deploy
+        if: inputs.suite != 'static'
+        timeout-minutes: 8
+        run: bash platform.sh up
+      - name: Verify isolation and six failure-recovery scenarios
+        if: inputs.suite != 'static'
+        timeout-minutes: 8
+        run: bash platform.sh verify
+      - name: Verify alerts, autoscaling and Flux
+        if: inputs.suite == 'extended'
+        timeout-minutes: 13
+        run: bash platform.sh extended
+      - name: Generate the image SBOM and audit the application image
+        if: always() && inputs.suite == 'extended' && steps.deploy.outcome == 'success' && !cancelled()
+        timeout-minutes: 3
+        run: |
+          mkdir -p "$EVIDENCE"
+          syft "docker:queue-lab:$LAB_IMAGE_TAG" -o "syft-json=$EVIDENCE/sbom.syft.json"
+          grype "sbom:$EVIDENCE/sbom.syft.json" --only-fixed --fail-on critical -o json > "$EVIDENCE/scan.json"
+      - name: Collect diagnostic evidence
+        if: always() && inputs.suite != 'static'
+        timeout-minutes: 1
+        run: |
+          if [[ -s "$KUBECONFIG.owner" ]]; then bash platform.sh diagnostics; fi
+      - name: Destroy the temporary cluster
+        if: always() && inputs.suite != 'static'
+        timeout-minutes: 2
+        run: bash platform.sh down
+      - name: Save assertion evidence and diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: queue-platform-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
