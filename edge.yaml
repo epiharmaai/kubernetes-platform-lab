@@ -54,6 +54,11 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [ingressclasses]
     verbs: [list, watch, get]
+  # The v3.4 ingress provider starts a Node informer whenever IngressClass
+  # discovery is enabled; it waits for both informer caches before serving routes.
+  - apiGroups: ['']
+    resources: [nodes]
+    verbs: [list, watch, get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

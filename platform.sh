@@ -141,8 +141,13 @@ access_checks() {
   grep -F 'violates PodSecurity' "$EVIDENCE/admission.txt"
   k -n edge port-forward svc/traefik 18081:80 > "$EVIDENCE/ingress-forward.txt" 2>&1 & local fpid=$!
   trap 'kill "$fpid" 2>/dev/null || true' RETURN
-  ingress_live() { curl --fail --silent --max-time 3 -H 'Host: queue.lab.test' http://127.0.0.1:18081/live; }
-  wait_for ingress 40 ingress_live
+  ingress_live() {
+    local status
+    status="$(curl -sS --max-time 3 -o "$EVIDENCE/ingress-live.json" -w '%{http_code}'       -H 'Host: queue.lab.test' http://127.0.0.1:18081/live 2>> "$EVIDENCE/ingress-probes.txt")" || return 1
+    printf '%s %s\n' "$(date -u +%FT%TZ)" "$status" >> "$EVIDENCE/ingress-probes.txt"
+    [[ $status == 200 ]]
+  }
+  wait_for ingress 55 ingress_live
   [[ $(curl -sS --max-time 3 -w '%{http_code}' -o /dev/null -H 'Host: queue.lab.test' http://127.0.0.1:18081/metrics) == 404 ]]
   kill "$fpid"
   wait "$fpid" || true
@@ -282,6 +287,7 @@ diagnostics() {
   k get pods -A -o wide > "$EVIDENCE/final-pods.txt"
   k -n queue-lab get events --sort-by=.metadata.creationTimestamp > "$EVIDENCE/events.txt"
   ns get sts,deploy,pvc,pdb,svc,endpointslice,hpa -o wide > "$EVIDENCE/workloads.txt"
+  k -n edge logs deployment/traefik --tail=150 > "$EVIDENCE/traefik.log" || true
   for c in api worker; do ns logs "deployment/$c" --tail=150 > "$EVIDENCE/$c.log" || true; done
 }
 case "${1:-}" in
