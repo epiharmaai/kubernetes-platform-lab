@@ -10,7 +10,7 @@ observability() {
   prom_evidence() { curl -fsSG --max-time 5 --data-urlencode "query=$1" "$PROMETHEUS/api/v1/query"; }
   scrape_available() {
     prom_evidence 'sum(up{job="queue-api"})' |
-      python -c 'import json,sys; v=json.load(sys.stdin)["data"]["result"]; assert v and float(v[0]["value"][1]) > 0'
+      python -c 'import json,sys; v=json.load(sys.stdin)["data"]["result"]; sys.exit(not (v and float(v[0]["value"][1]) > 0))'
   }
   wait_for api-scrape 45 scrape_available
   ns scale deployment/worker --replicas=0
@@ -18,7 +18,7 @@ observability() {
   client post alert-example exercise 202
   alert_active() {
     prom_evidence 'ALERTS{alertname="QueueJobStalled",alertstate="firing"}' |
-      python -c 'import json,sys; assert json.load(sys.stdin)["data"]["result"]'
+      python -c 'import json,sys; sys.exit(not json.load(sys.stdin)["data"]["result"])'
   }
   wait_for alert-firing 65 alert_active
   prom_evidence 'ALERTS{alertname="QueueJobStalled"}' > "$EVIDENCE/alert-firing.json"
@@ -26,7 +26,7 @@ observability() {
   ns rollout status deployment/worker --timeout=80s
   alert_clear() {
     prom_evidence 'ALERTS{alertname="QueueJobStalled",alertstate="firing"}' |
-      python -c 'import json,sys; assert not json.load(sys.stdin)["data"]["result"]'
+      python -c 'import json,sys; sys.exit(bool(json.load(sys.stdin)["data"]["result"]))'
   }
   wait_for alert-cleared 70 alert_clear
   prom_evidence 'max(lab_queue_oldest_seconds)' > "$EVIDENCE/alert-cleared.json"
@@ -67,8 +67,18 @@ print(json.dumps(obj,separators=(",",":")))' >> "$EVIDENCE/scale.jsonl"
 gitops_experiment() {
   local bind mirror work commit
   : "${FLUX_BIN:?set FLUX_BIN to the pinned Flux executable}"
-  bind=$(docker network inspect kind --format '{{(index .IPAM.Config 0).Gateway}}')
+  note "Preparing the local Flux Git mirror"
+  # kind may create a dual-stack bridge; IPAM entries have no stable ordering.
+  bind=$(docker network inspect kind | python -c '
+import ipaddress, json, sys
+configs = json.load(sys.stdin)[0]["IPAM"]["Config"]
+addresses = [ipaddress.ip_address(x["Gateway"]) for x in configs if x.get("Gateway")]
+v4 = next((str(x) for x in addresses if x.version == 4), None)
+if v4 is None:
+    sys.exit("kind bridge has no IPv4 gateway for the temporary Git mirror")
+print(v4)')
   [[ "$bind" =~ ^[0-9.]+$ ]]
+  printf 'kind IPv4 bridge gateway: %s\n' "$bind" > "$EVIDENCE/git-network.txt"
   mirror=$(mktemp -d)
   work=$(mktemp -d)
   git init --initial-branch=main "$work"
@@ -205,6 +215,8 @@ EOF
 }
 
 trap 'for pid in ${PROM_PID:-} ${GIT_PID:-}; do kill "$pid" 2>/dev/null || true; done' EXIT
-observability
-scale_experiment
+if [[ "${LAB_EXTENDED_STAGE:-all}" != gitops ]]; then
+  observability
+  scale_experiment
+fi
 gitops_experiment

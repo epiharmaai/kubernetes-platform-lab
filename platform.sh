@@ -30,7 +30,7 @@ dbin() { ns exec -i db-0 -- "$@"; }
 query() { db psql -X -U platform -d platform -At -v ON_ERROR_STOP=1 -c "$1"; }
 endpoint_count() {
   ns get endpointslices -l kubernetes.io/service-name=api -o json |
-      python -c 'import json,sys; print(sum(1 for s in json.load(sys.stdin)["items"] for e in s.get("endpoints",[]) if e["conditions"].get("ready")))'
+      python -c 'import json,sys; print(sum(1 for s in (json.load(sys.stdin).get("items") or []) for e in (s.get("endpoints") or []) if (e.get("conditions") or {}).get("ready") is True))'
 }
 has_endpoint() { [[ $(endpoint_count) -ge 1 ]]; }
 no_endpoint() { [[ $(endpoint_count) -eq 0 ]]; }
@@ -87,10 +87,14 @@ install_edge() {
   k -n edge rollout status deploy/traefik --timeout=125s
 }
 
-deploy_app() {
+load_app_image() {
   [[ ${LAB_IMAGE_TAG:?} =~ ^[a-z0-9][a-z0-9._-]{0,40}$ ]]
   docker build --tag "queue-lab:$LAB_IMAGE_TAG" .
   kind load docker-image --name "$LAB_CLUSTER" "queue-lab:$LAB_IMAGE_TAG"
+}
+
+deploy_app() {
+  load_app_image
   builddir="$(mktemp -d)"
   python manifests.py "$builddir"
   k kustomize "$builddir/base" > "$EVIDENCE/base-rendered.yaml"
@@ -285,16 +289,26 @@ extended() {
 
 diagnostics() {
   k get pods -A -o wide > "$EVIDENCE/final-pods.txt"
-  k -n queue-lab get events --sort-by=.metadata.creationTimestamp > "$EVIDENCE/events.txt"
-  ns get sts,deploy,pvc,pdb,svc,endpointslice,hpa -o wide > "$EVIDENCE/workloads.txt"
-  k -n edge logs deployment/traefik --tail=150 > "$EVIDENCE/traefik.log" || true
+  if k get namespace queue-lab >/dev/null 2>&1; then
+    k -n queue-lab get events --sort-by=.metadata.creationTimestamp > "$EVIDENCE/events.txt"
+    ns get sts,deploy,pvc,pdb,svc,endpointslice,hpa -o wide > "$EVIDENCE/workloads.txt"
+  fi
+  if k get namespace flux-system >/dev/null 2>&1; then
+    k -n flux-system get gitrepositories,kustomizations -o yaml > "$EVIDENCE/flux-status.yaml" || true
+    for c in source-controller kustomize-controller; do
+      k -n flux-system logs "deployment/$c" --tail=80 > "$EVIDENCE/$c.log" || true
+    done
+  fi
+  if k get namespace edge >/dev/null 2>&1; then k -n edge logs deployment/traefik --tail=150 > "$EVIDENCE/traefik.log" || true; fi
   for c in api worker; do ns logs "deployment/$c" --tail=150 > "$EVIDENCE/$c.log" || true; done
 }
 case "${1:-}" in
   up) bootstrap; require_cluster; install_edge; deploy_app;;
+  up-gitops) bootstrap; require_cluster; load_app_image;;
   verify) require_cluster; access_checks; bad_rollout; scheduler; missing_endpoints; policy_fault; worker_interrupt; recovery;;
   extended) require_cluster; extended;;
+  gitops) require_cluster; LAB_EXTENDED_STAGE=gitops extended;;
   diagnostics) require_cluster && diagnostics;;
   down) clean;;
-  *) echo "Use up, verify, extended, diagnostics or down" >&2; exit 2;;
+  *) echo "Use up, up-gitops, verify, extended, gitops, diagnostics or down" >&2; exit 2;;
 esac

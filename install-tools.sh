@@ -30,12 +30,14 @@ archive() {
   (cd "$dir"; grep -F "$name" "$dir/$project.sum" | sha256sum --check -)
   tar -xzf "$dir/$name" -C "$out" "$project"
 }
-if [[ $suite == extended ]]; then
+if [[ $suite == extended || $suite == gitops ]]; then
   flux=https://github.com/fluxcd/flux2/releases/download/v2.6.4
   fetch "$flux/flux_2.6.4_linux_amd64.tar.gz" "$dir/flux_2.6.4_linux_amd64.tar.gz"
   fetch "$flux/flux_2.6.4_checksums.txt" "$dir/flux.sum"
   (cd "$dir"; grep -F flux_2.6.4_linux_amd64.tar.gz flux.sum | sha256sum --check -)
   tar -xzf "$dir/flux_2.6.4_linux_amd64.tar.gz" -C "$out" flux
+fi
+if [[ $suite == extended ]]; then
   archive anchore syft 1.32.0
   archive anchore grype 0.104.1
 fi

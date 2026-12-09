@@ -17,6 +17,7 @@ In **Actions → Validate queue platform → Run workflow**, select a suite. Run
 | static | Python tests, shell syntax, Kustomize base and CI overlay, versioned Kubernetes API schema |
 | core | Static plus a three-node kind cluster, Calico policy enforcement, ingress, actual RBAC and Pod Security denials, DB and six recovery experiments |
 | extended | Core plus Prometheus alert, 1→3→1 HPA, Flux reconciliation and Git revert, application-image SBOM and fixable critical vulnerability gate |
+| gitops | Static plus a fresh kind cluster for Flux only; useful when iterating on reconciliation without rerunning the load test |
 
 Look at the named steps. A skipped step is not a pass. Open the **queue-platform** artifact for assertion outputs and diagnostics. Job cancellation or timeout can prevent artifact upload; GitHub disposes of hosted runners. See [VERIFICATION.md](VERIFICATION.md) for what has actually been run and [OPERATIONS.md](OPERATIONS.md) for reproduction and failure reasoning.
 
