@@ -5,15 +5,18 @@ on:
       suite:
         description: Verification depth (manual to protect the private runner budget)
         type: choice
-        options: [static, core, extended]
+        options: [static, core, extended, gitops]
         default: core
+
 
 permissions:
   contents: read
 
+
 concurrency:
   group: queue-platform-${{ github.repository }}
   cancel-in-progress: false
+
 
 jobs:
   verify:
@@ -41,15 +44,20 @@ jobs:
         id: deploy
         if: inputs.suite != 'static'
         timeout-minutes: 8
-        run: bash platform.sh up
+        run: |
+          if [[ "$SUITE" == gitops ]]; then bash platform.sh up-gitops; else bash platform.sh up; fi
       - name: Verify isolation and six failure-recovery scenarios
-        if: inputs.suite != 'static'
+        if: inputs.suite == 'core' || inputs.suite == 'extended'
         timeout-minutes: 8
         run: bash platform.sh verify
       - name: Verify alerts, autoscaling and Flux
         if: inputs.suite == 'extended'
         timeout-minutes: 13
         run: bash platform.sh extended
+      - name: Verify only Flux reconciliation
+        if: inputs.suite == 'gitops'
+        timeout-minutes: 8
+        run: bash platform.sh gitops
       - name: Generate the image SBOM and audit the application image
         if: always() && inputs.suite == 'extended' && steps.deploy.outcome == 'success' && !cancelled()
         timeout-minutes: 3
