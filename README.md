@@ -36,7 +36,7 @@ Requirements: Docker, Git, curl, Python 3.12 with venv, and enough memory/disk f
     bash platform.sh verify
     bash platform.sh diagnostics
 
-For extended verification, install tools with the extended suite, set FLUX_BIN to the installed Flux binary, then run **bash platform.sh extended** after core. The script checks the explicit kind context and saved kube-system Namespace UID before fault injection. Kubernetes/kind tooling is versioned and the node image and Actions references are pinned by digest/SHA. Remaining component image tags are versioned, not digest-pinned.
+For extended verification, install tools with the extended suite, set FLUX_BIN to the installed Flux binary, then run **bash platform.sh extended** after core. The script checks the explicit kind context and saved kube-system Namespace UID before fault injection. Kubernetes/kind tooling is versioned and the node image and Actions references are pinned by digest/SHA. Python, PostgreSQL, Traefik and Prometheus image references are also digest-pinned. Upstream CNI, Metrics Server and Flux bundles are version-pinned; not all transitive images are digest-pinned.
 
 ## Design choices
 

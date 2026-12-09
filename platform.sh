@@ -99,6 +99,8 @@ deploy_app() {
   # Token generated per invocation. Never pass via workflow output or save in evidence.
   python -c 'import json,secrets; print(json.dumps({"apiVersion":"v1","kind":"Secret","metadata":{"name":"database","namespace":"queue-lab"},"stringData":{"owner-password":secrets.token_urlsafe(32),"runtime-password":secrets.token_urlsafe(32)}}))' |
       ns create -f -
+  # Dry-run cannot see a ServiceAccount that was only dry-run in the same stream.
+  for file in "$builddir"/base/*-queue-runtime.json; do k apply -f "$file"; done
   k apply --dry-run=server -k "$builddir/overlays/ci" >/dev/null
   # Install with the schema job held until the runtime login has been created.
   kubectl kustomize "$builddir/overlays/ci" |
@@ -150,7 +152,7 @@ access_checks() {
 bad_rollout() {
   note "01 readiness failure: old pods remain ready during failed rollout"
   client get /ready 200
-  ns patch deployment api --type=json -p '[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/not-ready"}]'
+  ns patch deployment api --type=json -p '[{"op":"replace","path":"/spec/progressDeadlineSeconds","value":45},{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/not-ready"}]'
   if ns rollout status deployment/api --timeout=75s > "$EVIDENCE/rollout.txt" 2>&1; then
     echo "Broken readiness rollout unexpectedly available"; return 1
   fi
@@ -158,6 +160,7 @@ bad_rollout() {
   ns describe pod -l app=api > "$EVIDENCE/rollout-pods.txt"
   client get /ready 200
   ns rollout undo deployment/api
+  ns patch deployment api --type=merge -p '{"spec":{"progressDeadlineSeconds":120}}'
   ns rollout status deployment/api --timeout=85s
   client get /ready 200
   note "01 recovered without losing the ready service"

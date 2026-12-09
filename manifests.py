@@ -6,7 +6,7 @@ from pathlib import Path
 
 NS = "queue-lab"
 IMAGE = "queue-lab:" + os.environ.get("LAB_IMAGE_TAG", "dev")
-POSTGRES = "postgres:17.5-bookworm"
+POSTGRES = "postgres:17.10-bookworm@sha256:9b18b78397054fce88a9552e9d5a3ad5bb7fd258c5b3cc1c5028e46373d6ea8f"
 DNS = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
        "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}
 TOPOLOGY = "kubernetes.io/hostname"
@@ -72,7 +72,7 @@ def deployment(name, container, replicas):
         tolerations=[{"key": "pool", "operator": "Equal", "value": "queue", "effect": "NoSchedule"}])
     return spec("Deployment", name, {
         "replicas": replicas, "selector": select(name), "template": template,
-        "progressDeadlineSeconds": 55, "revisionHistoryLimit": 3,
+        "progressDeadlineSeconds": 120, "revisionHistoryLimit": 3,
         "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}},
     }, api="apps/v1")
 
