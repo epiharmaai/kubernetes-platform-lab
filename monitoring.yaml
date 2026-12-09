@@ -1,0 +1,96 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+  namespace: observability
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 4s
+      evaluation_interval: 4s
+    rule_files: [/etc/prometheus/rules.yml]
+    scrape_configs:
+      - job_name: queue-api
+        dns_sd_configs:
+          - names: [api-metrics.queue-lab.svc.cluster.local]
+            type: A
+            port: 8080
+            refresh_interval: 5s
+  rules.yml: |
+    groups:
+      - name: queue
+        rules:
+          - alert: QueueJobStalled
+            expr: max(lab_queue_oldest_seconds) > 10
+            for: 8s
+            labels: {severity: warning}
+            annotations: {summary: "Oldest unfinished checksum job is stalled"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: observability
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: prometheus}
+  template:
+    metadata:
+      labels: {app: prometheus}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.5.0
+          args: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=1h]
+          ports:
+            - {containerPort: 9090}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: 9090}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 75m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/prometheus}
+            - {name: data, mountPath: /prometheus}
+      volumes:
+        - name: config
+          configMap: {name: prometheus}
+        - name: data
+          emptyDir: {sizeLimit: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: observability
+spec:
+  selector: {app: prometheus}
+  ports:
+    - {port: 9090}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-metrics
+  namespace: queue-lab
+spec:
+  clusterIP: None
+  selector: {app: api}
+  ports:
+    - {port: 8080}
